@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+set -e
+ 
+echo "=== Nested KVM capability check ==="
+ 
+ARCH=$(uname -m)
+ 
+if [[ "$ARCH" != "arm64" && "$ARCH" != "aarch64" ]]; then
+    echo "NON DISPONIBILE E NON AGGIORNABILE"
+    echo "Motivo: architettura non ARM64 rilevata: $ARCH"
+    exit 2
+fi
+ 
+if [[ "$OSTYPE" == "darwin"* ]]; then
+    CHIP=$(sysctl -n machdep.cpu.brand_string 2>/dev/null || true)
+    MACOS=$(sw_vers -productVersion)
+ 
+    echo "Sistema host macOS"
+    echo "Chip: $CHIP"
+    echo "macOS: $MACOS"
+ 
+    if echo "$CHIP" | grep -Eq "M[3-9]"; then
+        MAJOR=$(echo "$MACOS" | cut -d. -f1)
+        if [[ "$MAJOR" -ge 15 ]]; then
+            echo "DISPONIBILE, se la VM Linux ARM64 usa UTM/Apple Virtualization"
+            exit 0
+        else
+            echo "NON DISPONIBILE MA AGGIORNABILE"
+            echo "Motivo: chip compatibile, ma serve macOS 15 o successivo"
+            exit 1
+        fi
+    else
+        echo "NON DISPONIBILE E NON AGGIORNABILE"
+        echo "Motivo: serve Apple Silicon M3 o successivo"
+        exit 2
+    fi
+fi
+ 
+if [[ "$OSTYPE" == "linux-gnu"* ]]; then
+    echo "Sistema guest Linux"
+    echo "Architettura: $ARCH"
+ 
+    if [[ -e /dev/kvm ]]; then
+        echo "DISPONIBILE"
+        exit 0
+    fi
+ 
+    if lsmod | grep -q '^kvm'; then
+        echo "NON DISPONIBILE"
+        echo "Motivo: modulo kvm caricato ma /dev/kvm assente"
+        exit 2
+    fi
+ 
+    if sudo modprobe kvm 2>/dev/null; then
+        if [[ -e /dev/kvm ]]; then
+            echo "DISPONIBILE"
+            echo "Motivo: /dev/kvm creato dopo modprobe kvm"
+            exit 0
+        fi
+    fi
+ 
+    if grep -q "Apple Virtualization" /sys/devices/virtual/dmi/id/product_name 2>/dev/null; then
+        echo "NON DISPONIBILE MA POTENZIALMENTE AGGIORNABILE"
+        echo "Motivo: guest Linux su Apple Virtualization, ma KVM non esposto"
+        echo "Verificare: Mac M3/M4, macOS 15+, UTM aggiornato, VM creata con backend Apple Virtualization"
+        exit 1
+    fi
+ 
+    echo "NON DISPONIBILE E PROBABILMENTE NON AGGIORNABILE"
+    echo "Motivo: /dev/kvm assente e virtualizzazione nested non esposta al guest"
+    exit 2
+fi
+ 
+echo "NON DISPONIBILE"
+echo "Motivo: sistema non riconosciuto"
+exit 2
